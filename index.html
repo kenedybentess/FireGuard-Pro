@@ -242,7 +242,7 @@
                 <div class="py-2 text-xs text-slate-500 flex items-center gap-1.5">
                     <i class="fa-regular fa-calendar-check text-slate-400"></i>
                     <span>Referência: <strong id="current-date-label" class="text-slate-700"></strong></span>
-                    <span id="firebase-status" class="ml-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold" title="Status da conexão com o Firebase"><span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span><span id="firebase-status-text">Conectando ao Firebase…</span></span>
+                    <button id="firebase-status" onclick="diagnosticarFirebase()" class="ml-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold cursor-pointer hover:opacity-80" title="Clique para testar a conexão com o Firebase"><span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span><span id="firebase-status-text">Conectando ao Firebase…</span></button>
                 </div>
             </div>
 
@@ -1052,14 +1052,28 @@
             }
           }, (err) => {
             console.warn('Erro Firebase:', err);
-            setFirebaseStatus('Erro: verifique as regras do banco', 'bg-red-100 text-red-800');
-            showToast('Firebase: sem permissão de leitura. Libere as regras do Realtime Database.', 'error');
+            setFirebaseStatus('Erro: ' + (err && err.code ? err.code : 'verifique as regras'), 'bg-red-100 text-red-800');
+            showToast('Firebase leitura: ' + (err && err.code ? err.code + ' — ' : '') + (err && err.message ? err.message : err), 'error');
           });
-          // 4) Status de conexão
+          // 4) Status de conexão (corrigido: o 'false' inicial do .info/connected NÃO é queda de internet,
+          // é só o socket ainda estabelecendo. Antes ele travava em "Sem conexão" para sempre.)
+          let connectedTimer = null;
           firebaseDB.ref('.info/connected').on('value', (s) => {
-            if (s.val() === true) { if (firebaseReady) setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800'); }
-            else setFirebaseStatus('Sem conexão', 'bg-red-100 text-red-800');
+            if (s.val() === true) {
+              if (connectedTimer) { clearTimeout(connectedTimer); connectedTimer = null; }
+              if (firebaseReady) setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800');
+              else setFirebaseStatus('Conectando ao Firebase…', 'bg-amber-100 text-amber-800');
+            } else {
+              // Só mostra "Sem conexão" se ficar desconectado por mais de 3s (evita piscar/t ravar no boot)
+              if (connectedTimer) clearTimeout(connectedTimer);
+              connectedTimer = setTimeout(() => {
+                if (!firebaseReady) setFirebaseStatus('Conectando ao Firebase… (clique p/ testar)', 'bg-amber-100 text-amber-800');
+                else setFirebaseStatus('Sem conexão — tentando reconectar…', 'bg-red-100 text-red-800');
+              }, 3000);
+            }
           });
+          // Se em 10s nada sincronizou, avisa o motivo real em vez de ficar em "Sem conexão"
+          setTimeout(() => { if (!firebaseReady && firebaseRef) diagnosticarFirebase(true); }, 10000);
         }
         function saveData(force) {
           try { localStorage.setItem(STORAGE_KEY_EQ, JSON.stringify(equipments)); localStorage.setItem(STORAGE_KEY_HIST, JSON.stringify(historyRecords)); } catch(e) { console.warn('Erro ao persistir localmente:', e); }
@@ -1077,10 +1091,21 @@
             .finally(() => { firebaseSaving = false; });
         }
         // Diagnóstico no console: testarFirebase()
-        window.testarFirebase = function() {
-          if (!firebaseRef) return console.error('Firebase não inicializado');
-          return firebaseRef.child('_teste_conexao').set({ ok: true, em: new Date().toISOString() }).then(() => console.log('✅ Firebase OK - leitura/escrita funcionando')).catch(e => console.error('❌ Firebase:', e.code, e.message));
+        window.diagnosticarFirebase = function(silencioso) {
+          if (!firebaseRef) { if (!silencioso) showToast('Firebase não inicializou: verifique sua internet e recarregue a página (F5).', 'error'); return Promise.resolve(false); }
+          setFirebaseStatus('Testando conexão…', 'bg-amber-100 text-amber-800');
+          return firebaseRef.child('_teste_conexao').set({ ok: true, em: new Date().toISOString() })
+            .then(() => firebaseRef.child('_teste_conexao').remove())
+            .then(() => { firebaseReady = true; setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800'); if (!silencioso) showToast('Firebase OK: leitura e escrita funcionando.', 'success'); return true; })
+            .catch((e) => {
+              const msg = 'Firebase: ' + (e && e.code ? e.code + ' — ' : '') + (e && e.message ? e.message : e);
+              console.error('❌ Firebase:', e);
+              setFirebaseStatus('Erro: ' + (e && e.code ? e.code : 'sem conexão'), 'bg-red-100 text-red-800');
+              if (!silencioso) showToast(msg + ' | Se for PERMISSION_DENIED, libere as regras do Realtime Database.', 'error');
+              return false;
+            });
         };
+        window.testarFirebase = window.diagnosticarFirebase;
 
         // =========================================================================
         // RENDERIZAÇÃO DO DASHBOARD (KPIs) E TABELAS
@@ -2285,4 +2310,3 @@
     </script>
 </body>
 </html>
-
