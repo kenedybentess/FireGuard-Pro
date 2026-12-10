@@ -1040,13 +1040,18 @@
             const data = snap.val();
             if (data && (Array.isArray(data.equipments) || Array.isArray(data.historyRecords))) {
               isSyncing = true;
-              // Se esta aba tem alteração ainda não enviada, NÃO sobrescreve: faz merge por id (local vence) e reenvia
+              // BUG CORRIGIDO: o eco do próprio .set() chegava aqui com pendingSync=true e o merge
+              // re-salvava sem parar -> ficava em "Salvando..." para sempre. Agora só re-salva se
+              // o merge realmente mudar algo em relação ao que já está no Firebase.
               if (pendingSync && lastLocalChange > 0) {
                 const mergeById = (local, remote) => { const m = new Map((remote||[]).map(x=>[x.id,x])); (local||[]).forEach(x=>m.set(x.id,x)); return [...m.values()]; };
-                equipments = mergeById(equipments, data.equipments || []);
-                historyRecords = normalizeHistory(mergeById(historyRecords, data.historyRecords || []));
+                const mergedEq = mergeById(equipments, data.equipments || []);
+                const mergedHist = normalizeHistory(mergeById(historyRecords, data.historyRecords || []));
+                const mudou = JSON.stringify(mergedEq) !== JSON.stringify(data.equipments || []) || JSON.stringify(mergedHist) !== JSON.stringify(normalizeHistory(data.historyRecords || []));
+                equipments = mergedEq; historyRecords = mergedHist;
                 try { localStorage.setItem(STORAGE_KEY_EQ, JSON.stringify(equipments)); localStorage.setItem(STORAGE_KEY_HIST, JSON.stringify(historyRecords)); } catch(e) {}
                 renderAll(); isSyncing = false; firebaseReady = true;
+                if (!mudou) { pendingSync = false; setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800'); return; } // eco do próprio salvamento: já está no Firebase, não re-salva
                 setTimeout(() => { pendingSync = false; saveData(true); }, 300);
                 return;
               }
@@ -1107,6 +1112,10 @@
             })
             .finally(() => { firebaseSaving = false; });
         }
+        // Trava de segurança: "Salvando..." nunca pode ficar preso para sempre
+        setInterval(() => {
+          if (pendingSync && Date.now() - lastLocalChange > 8000 && !firebaseSaving) { saveData(true); }
+        }, 8000);
         function scheduleSyncRetry() {
           if (syncRetryTimer) return;
           syncRetryTimer = setTimeout(() => { syncRetryTimer = null; if (pendingSync) saveData(true); }, 5000);
