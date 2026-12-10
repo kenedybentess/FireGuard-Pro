@@ -261,6 +261,8 @@
                             <option value="ALL">Todos os Tipos</option>
                             <option value="Extintor">🧯 Apenas Extintores</option>
                             <option value="Hidrante">🚰 Apenas Hidrantes</option>
+                            <option value="Botoeira de Emergência">🔴 Apenas Botoeiras de Emergência</option>
+                            <option value="Lâmpada de Emergência">💡 Apenas Lâmpadas de Emergência</option>
                         </select>
 
                         <!-- Filtro Status Pills -->
@@ -395,6 +397,8 @@
                         <select id="eq-type" onchange="updateSubtypeSuggestions()" required class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600">
                             <option value="Extintor">Extintor de Incêndio</option>
                             <option value="Hidrante">Hidrante / Sistema Hidráulico</option>
+                            <option value="Botoeira de Emergência">Botoeira de Emergência</option>
+                            <option value="Lâmpada de Emergência">Lâmpada de Emergência</option>
                         </select>
                     </div>
                     <div>
@@ -415,6 +419,12 @@
                             <option value="Espuma Mecânica">
                             <option value="Hidrante de Parede (Abrigo)">
                             <option value="Hidrante de Coluna">
+                            <option value="Botoeira de Emergência">
+                            <option value="Botoeira com Sirene">
+                            <option value="Botoeira Quebra-Vidro">
+                            <option value="Lâmpada de Emergência LED">
+                            <option value="Bloco de Iluminação de Emergência">
+                            <option value="Luminária de Emergência">
                             <option value="Hidrante de Recalque">
                         </datalist>
                     </div>
@@ -508,24 +518,7 @@
                         <span class="text-xs font-bold text-slate-700 uppercase tracking-wide">Checklist de Conformidade</span>
                         <button type="button" onclick="checkAllChecklist(true)" class="text-[11px] font-semibold text-brand-600 hover:underline">Marcar todos OK</button>
                     </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                        <label class="flex items-center gap-2.5 p-2 rounded-lg bg-white border border-slate-200 cursor-pointer hover:border-slate-300">
-                            <input type="checkbox" id="chk-seal" checked class="w-4 h-4 rounded text-brand-600 focus:ring-brand-500">
-                            <span class="font-medium text-slate-700">Lacre e pino intactos</span>
-                        </label>
-                        <label class="flex items-center gap-2.5 p-2 rounded-lg bg-white border border-slate-200 cursor-pointer hover:border-slate-300">
-                            <input type="checkbox" id="chk-gauge" checked class="w-4 h-4 rounded text-brand-600 focus:ring-brand-500">
-                            <span class="font-medium text-slate-700">Manômetro faixa verde / Pressão OK</span>
-                        </label>
-                        <label class="flex items-center gap-2.5 p-2 rounded-lg bg-white border border-slate-200 cursor-pointer hover:border-slate-300">
-                            <input type="checkbox" id="chk-access" checked class="w-4 h-4 rounded text-brand-600 focus:ring-brand-500">
-                            <span class="font-medium text-slate-700">Sinalização e acesso livre</span>
-                        </label>
-                        <label class="flex items-center gap-2.5 p-2 rounded-lg bg-white border border-slate-200 cursor-pointer hover:border-slate-300">
-                            <input type="checkbox" id="chk-hose" checked class="w-4 h-4 rounded text-brand-600 focus:ring-brand-500">
-                            <span class="font-medium text-slate-700">Mangueira, bico e cilindro íntegros</span>
-                        </label>
-                    </div>
+                    <div id="checklist-container" class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs"></div>
                 </div>
 
                 <!-- Atualização Automática de Datas -->
@@ -1257,8 +1250,16 @@
                 { key: 'seal', label: 'Lacre' },
                 { key: 'gauge', label: 'Pressão' },
                 { key: 'access', label: 'Acesso' },
-                { key: 'hose', label: 'Mangueira/Bico' }
-            ];
+                { key: 'hose', label: 'Mangueira/Bico' },
+                { key: 'housing', label: 'Carcaça' },
+                { key: 'leds', label: 'LEDs' },
+                { key: 'signs', label: 'Placas de saída' },
+                { key: 'cleaning', label: 'Limpeza / Conservação' },
+                { key: 'routes', label: 'Rotas / Pontos críticos' },
+                { key: 'body', label: 'Corpo / Carcaça' },
+                { key: 'sealGlass', label: 'Lacre / Vidro / Tampa' },
+                { key: 'fixing', label: 'Fixação / Altura' }
+            ].filter(item => item.key in (chk || {}));
             return items.map(item => {
                 const ok = chk[item.key];
                 return `
@@ -1430,7 +1431,8 @@
             const id = document.getElementById('eq-id').value;
             if (!id) {
                 const count = equipments.filter(e => e.type === type).length + 1;
-                const prefix = type === 'Extintor' ? 'EXT' : 'HID';
+                const prefixes = { 'Extintor': 'EXT', 'Hidrante': 'HID', 'Botoeira de Emergência': 'BOT', 'Lâmpada de Emergência': 'LEM' };
+                const prefix = prefixes[type] || 'EQP';
                 document.getElementById('eq-code').value = `${prefix}-${String(count).padStart(3, '0')}`;
             }
         }
@@ -1492,6 +1494,40 @@
         }
 
         // Modal 2: Registrar Checagem / Troca / Recarga
+
+        const CHECKLIST_BY_TYPE = {
+            'Lâmpada de Emergência': [
+                { key: 'housing', label: 'Carcaça íntegra — sem rachadura, peça solta, umidade ou superaquecimento', group: '1. Inspeção Visual e Física' },
+                { key: 'leds', label: 'LEDs / Lâmpadas — todas acendem, sem falha ou queima', group: '1. Inspeção Visual e Física' },
+                { key: 'signs', label: 'Placas de saída — bem posicionadas, visíveis e iluminadas', group: '1. Inspeção Visual e Física' },
+                { key: 'cleaning', label: 'Limpeza e obstrução — sem poeira, gordura ou objeto bloqueando luz / rota de fuga', group: '1. Inspeção Visual e Física' },
+                { key: 'routes', label: 'Rotas e pontos críticos — em corredores, escadas, rampas e mudanças de direção', group: '1. Inspeção Visual e Física' }
+            ],
+            'Botoeira de Emergência': [
+                { key: 'body', label: 'Corpo e carcaça — sem trincas, quebras, deformações ou ressecamento (cor vermelha padrão para alarme de incêndio, quando aplicável)', group: 'Inspeção Visual e Estrutural' },
+                { key: 'cleaning', label: 'Limpeza e conservação — livre de poeira, óleo, graxa, umidade ou corrosão', group: 'Inspeção Visual e Estrutural' },
+                { key: 'sealGlass', label: 'Lacre / vidro / tampa — íntegro, sem quebra indevida ou falta de peça', group: 'Inspeção Visual e Estrutural' },
+                { key: 'fixing', label: 'Fixação e altura — bem presa à parede, painel ou estrutura, sem folgas, em altura de fácil alcance', group: 'Inspeção Visual e Estrutural' }
+            ],
+            'default': [
+                { key: 'seal', label: 'Lacre e pino intactos' },
+                { key: 'gauge', label: 'Manômetro faixa verde / Pressão OK' },
+                { key: 'access', label: 'Sinalização e acesso livre' },
+                { key: 'hose', label: 'Mangueira, bico e cilindro íntegros' }
+            ]
+        };
+        function getChecklistForType(type){ return CHECKLIST_BY_TYPE[type] || CHECKLIST_BY_TYPE['default']; }
+        function renderChecklist(type){
+            const items = getChecklistForType(type);
+            const container = document.getElementById('checklist-container');
+            let html = ''; let lastGroup = '';
+            items.forEach(item => {
+                if (item.group && item.group !== lastGroup) { html += `<div class="sm:col-span-2 text-[11px] font-bold text-slate-700 uppercase tracking-wide pt-1">${item.group}</div>`; lastGroup = item.group; }
+                html += `<label class="flex items-center gap-2.5 p-2 rounded-lg bg-white border border-slate-200 cursor-pointer hover:border-slate-300"><input type="checkbox" data-check-key="${item.key}" checked class="w-4 h-4 rounded text-brand-600 focus:ring-brand-500"><span class="font-medium text-slate-700">${item.label}</span></label>`;
+            });
+            container.innerHTML = html;
+        }
+
         function openEventModal(eqId) {
             const eq = equipments.find(e => e.id === eqId);
             if (!eq) return;
@@ -1501,6 +1537,7 @@
             document.getElementById('ev-equipment-id').value = eq.id;
             document.getElementById('ev-date').value = today;
             document.getElementById('ev-new-next-check').value = addDaysISO(today, 30);
+            renderChecklist(eq.type);
             checkAllChecklist(true);
 
             const status = getEquipmentStatus(eq);
@@ -1542,10 +1579,7 @@
         }
 
         function checkAllChecklist(state) {
-            document.getElementById('chk-seal').checked = state;
-            document.getElementById('chk-gauge').checked = state;
-            document.getElementById('chk-access').checked = state;
-            document.getElementById('chk-hose').checked = state;
+            document.querySelectorAll('#checklist-container input[type="checkbox"]').forEach(c => c.checked = state);
         }
 
         function saveEventRecord(e) {
@@ -1562,12 +1596,8 @@
             const newNextCheck = document.getElementById('ev-new-next-check').value;
             const notes = document.getElementById('ev-notes').value.trim();
 
-            const checklist = {
-                seal: document.getElementById('chk-seal').checked,
-                gauge: document.getElementById('chk-gauge').checked,
-                access: document.getElementById('chk-access').checked,
-                hose: document.getElementById('chk-hose').checked
-            };
+            const checklist = {};
+            document.querySelectorAll('#checklist-container input[type="checkbox"]').forEach(c => { checklist[c.dataset.checkKey] = c.checked; });
 
             const record = {
                 id: 'hist-' + Date.now(),
