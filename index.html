@@ -1003,6 +1003,7 @@
           databaseURL: "https://flor-2at-default-rtdb.firebaseio.com"
         };
         let firebaseDB = null, firebaseRef = null, firebaseReady = false, firebaseSaving = false, isSyncing = false;
+        let pendingSync = false, lastLocalChange = 0, syncRetryTimer = null;
         try {
           if (typeof firebase !== 'undefined') {
             firebase.initializeApp(firebaseConfig);
@@ -1039,6 +1040,16 @@
             const data = snap.val();
             if (data && (Array.isArray(data.equipments) || Array.isArray(data.historyRecords))) {
               isSyncing = true;
+              // Se esta aba tem alteração ainda não enviada, NÃO sobrescreve: faz merge por id (local vence) e reenvia
+              if (pendingSync && lastLocalChange > 0) {
+                const mergeById = (local, remote) => { const m = new Map((remote||[]).map(x=>[x.id,x])); (local||[]).forEach(x=>m.set(x.id,x)); return [...m.values()]; };
+                equipments = mergeById(equipments, data.equipments || []);
+                historyRecords = normalizeHistory(mergeById(historyRecords, data.historyRecords || []));
+                try { localStorage.setItem(STORAGE_KEY_EQ, JSON.stringify(equipments)); localStorage.setItem(STORAGE_KEY_HIST, JSON.stringify(historyRecords)); } catch(e) {}
+                renderAll(); isSyncing = false; firebaseReady = true;
+                setTimeout(() => { pendingSync = false; saveData(true); }, 300);
+                return;
+              }
               equipments = data.equipments || [];
               historyRecords = normalizeHistory(data.historyRecords || []);
               try { localStorage.setItem(STORAGE_KEY_EQ, JSON.stringify(equipments)); localStorage.setItem(STORAGE_KEY_HIST, JSON.stringify(historyRecords)); } catch(e) {}
@@ -1061,7 +1072,8 @@
           firebaseDB.ref('.info/connected').on('value', (s) => {
             if (s.val() === true) {
               if (connectedTimer) { clearTimeout(connectedTimer); connectedTimer = null; }
-              if (firebaseReady) setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800');
+              if (firebaseReady && !pendingSync) setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800');
+              else if (pendingSync) { setFirebaseStatus('Reconectado — sincronizando…', 'bg-amber-100 text-amber-800'); saveData(true); }
               else setFirebaseStatus('Conectando ao Firebase…', 'bg-amber-100 text-amber-800');
             } else {
               // Só mostra "Sem conexão" se ficar desconectado por mais de 3s (evita piscar/t ravar no boot)
@@ -1076,26 +1088,38 @@
           setTimeout(() => { if (!firebaseReady && firebaseRef) diagnosticarFirebase(true); }, 10000);
         }
         function saveData(force) {
+          // 1) SEMPRE salva local primeiro (nunca perde dado) e marca pendência
           try { localStorage.setItem(STORAGE_KEY_EQ, JSON.stringify(equipments)); localStorage.setItem(STORAGE_KEY_HIST, JSON.stringify(historyRecords)); } catch(e) { console.warn('Erro ao persistir localmente:', e); }
-          if (!firebaseRef || isSyncing) return;
-          if (firebaseSaving && !force) return;
+          pendingSync = true; lastLocalChange = Date.now();
+          if (!firebaseRef) { setFirebaseStatus('Offline — salvo local, sincroniza ao reconectar', 'bg-amber-100 text-amber-800'); return; }
+          if (isSyncing && !force) return; // alteração durante sync remota: fica pendente e o merge reenvia
+          if (firebaseSaving && !force) { scheduleSyncRetry(); return; }
           firebaseSaving = true;
           setFirebaseStatus('Salvando…', 'bg-amber-100 text-amber-800');
           firebaseRef.set({ equipments, historyRecords, updatedAt: new Date().toISOString() })
-            .then(() => { firebaseReady = true; setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800'); })
+            .then(() => { pendingSync = false; firebaseReady = true; setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800'); })
             .catch((err) => {
               console.warn('Erro ao salvar no Firebase:', err);
-              setFirebaseStatus('Erro ao salvar — verifique as regras', 'bg-red-100 text-red-800');
-              showToast('Não salvou no Firebase: ' + (err && err.message ? err.message : err), 'error');
+              pendingSync = true; // mantém pendente p/ retry automático
+              setFirebaseStatus('Erro ao salvar — tentando de novo…', 'bg-red-100 text-red-800');
+              showToast('Não salvou no Firebase: ' + (err && err.message ? err.message : err) + ' — ficará pendente e tentará de novo.', 'error');
+              scheduleSyncRetry();
             })
             .finally(() => { firebaseSaving = false; });
         }
+        function scheduleSyncRetry() {
+          if (syncRetryTimer) return;
+          syncRetryTimer = setTimeout(() => { syncRetryTimer = null; if (pendingSync) saveData(true); }, 5000);
+        }
+        // Reconectou / voltou a internet -> envia tudo que ficou pendente
+        window.addEventListener('online', () => { if (pendingSync) { setFirebaseStatus('Reconectado — sincronizando…', 'bg-amber-100 text-amber-800'); saveData(true); } });
+        window.addEventListener('beforeunload', () => { if (pendingSync && firebaseRef) { try { firebaseRef.set({ equipments, historyRecords, updatedAt: new Date().toISOString() }); } catch(e) {} } });
         // Diagnóstico no console: testarFirebase()
         window.diagnosticarFirebase = function(silencioso) {
           if (!firebaseRef) { if (!silencioso) showToast('Firebase não inicializou: verifique sua internet e recarregue a página (F5).', 'error'); return Promise.resolve(false); }
           setFirebaseStatus('Testando conexão…', 'bg-amber-100 text-amber-800');
-          return firebaseRef.child('_teste_conexao').set({ ok: true, em: new Date().toISOString() })
-            .then(() => firebaseRef.child('_teste_conexao').remove())
+          return firebaseDB.ref('_teste_conexao').set({ ok: true, em: new Date().toISOString() })
+            .then(() => firebaseDB.ref('_teste_conexao').remove())
             .then(() => { firebaseReady = true; setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800'); if (!silencioso) showToast('Firebase OK: leitura e escrita funcionando.', 'success'); return true; })
             .catch((e) => {
               const msg = 'Firebase: ' + (e && e.code ? e.code + ' — ' : '') + (e && e.message ? e.message : e);
