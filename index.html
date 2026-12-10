@@ -756,6 +756,10 @@
 
         let equipments = [];
         let historyRecords = [];
+        // Contagem única: um registro = um id. Registros antigos sem id ganham id estável.
+        function normalizeHistory(records){ const seen=new Set(); return (records||[]).filter(r=>{ if(!r) return false; if(!r.id) r.id='hist-'+(r.date||'')+'-'+(r.equipmentId||r.equipmentCode||'')+'-'+(r.eventType||''); if(seen.has(r.id)) return false; seen.add(r.id); return true; }); }
+        function historyForEquipment(eq){ if(!eq) return []; const code=(eq.code||'').toUpperCase(); return historyRecords.filter(h=> h.equipmentId===eq.id || (h.equipmentCode||'').toUpperCase()===code); }
+        function countByType(type){ return historyRecords.filter(h=>h.eventType===type).length; }
         let currentStatusFilter = 'ALL';
         let activeTab = 'equipments';
 
@@ -1018,7 +1022,7 @@
           try {
             const rawEq = localStorage.getItem(STORAGE_KEY_EQ);
             const rawHist = localStorage.getItem(STORAGE_KEY_HIST);
-            if (rawEq && rawHist) { equipments = JSON.parse(rawEq); historyRecords = JSON.parse(rawHist); return true; }
+            if (rawEq && rawHist) { equipments = JSON.parse(rawEq); historyRecords = normalizeHistory(JSON.parse(rawHist)); return true; }
           } catch(e) { console.warn('Cache local indisponível:', e); }
           return false;
         }
@@ -1026,7 +1030,7 @@
           // 1) Mostra cache local na hora (não trava a tela)
           if (!loadLocalCache()) {
             const { seedEquipments, seedHistory } = generateSeedData();
-            equipments = seedEquipments; historyRecords = seedHistory;
+            equipments = seedEquipments; historyRecords = normalizeHistory(seedHistory);
           }
           // 2) Se Firebase indisponível, segue só com localStorage
           if (!firebaseRef) { setFirebaseStatus('Modo offline (local)', 'bg-slate-200 text-slate-700'); return; }
@@ -1036,7 +1040,7 @@
             if (data && (Array.isArray(data.equipments) || Array.isArray(data.historyRecords))) {
               isSyncing = true;
               equipments = data.equipments || [];
-              historyRecords = data.historyRecords || [];
+              historyRecords = normalizeHistory(data.historyRecords || []);
               try { localStorage.setItem(STORAGE_KEY_EQ, JSON.stringify(equipments)); localStorage.setItem(STORAGE_KEY_HIST, JSON.stringify(historyRecords)); } catch(e) {}
               renderAll();
               isSyncing = false;
@@ -1107,7 +1111,7 @@
                 {
                     label: 'Total Equipamentos',
                     value: total,
-                    sub: `${equipments.filter(e => e.type === 'Extintor').length} Ext. • ${equipments.filter(e => e.type === 'Hidrante').length} Hidr.`,
+                    sub: `${equipments.filter(e=>e.type==='Extintor').length} Ext. • ${equipments.filter(e=>e.type==='Hidrante').length} Hidr. • ${equipments.filter(e=>e.type==='Botoeira de Emergência').length} Bot. • ${equipments.filter(e=>e.type==='Lâmpada de Emergência').length} Lâmp.`,
                     icon: 'fa-shield-halved',
                     iconBg: 'bg-slate-100 text-slate-700',
                     border: 'border-slate-200',
@@ -1143,7 +1147,7 @@
                 {
                     label: 'Checagens / Trocas',
                     value: historyRecords.length,
-                    sub: 'Registros históricos',
+                    sub: `${countByType('Troca / Substituição')} Trocas • ${countByType('Checagem Periódica')} Checagens • ${countByType('Recarga')} Recargas • ${historyRecords.length - countByType('Troca / Substituição') - countByType('Checagem Periódica') - countByType('Recarga')} Outros`,
                     icon: 'fa-clipboard-check',
                     iconBg: 'bg-blue-100 text-blue-700',
                     border: 'border-slate-200',
@@ -1220,7 +1224,7 @@
 
             tbody.innerHTML = filtered.map(eq => {
                 const status = getEquipmentStatus(eq);
-                const eqHistoryCount = historyRecords.filter(h => h.equipmentId === eq.id).length;
+                const eqHistoryCount = historyForEquipment(eq).length;
                 const isExt = eq.type === 'Extintor';
                 const checkDays = getDaysDifference(eq.nextCheck);
                 const checkOverdue = checkDays < 0;
@@ -1425,6 +1429,9 @@
                             <span class="text-xs font-semibold text-slate-800 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200">
                                 <i class="fa-solid fa-user-check text-slate-400 mr-1"></i>${rec.inspector}
                             </span>
+                            <button onclick="confirmDeleteHistoryRecord('${rec.id}')" title="Excluir este registro do histórico" class="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-600 text-red-700 hover:text-white border border-red-200 text-xs font-semibold transition flex items-center gap-1.5">
+                                <i class="fa-solid fa-trash-can"></i> Excluir
+                            </button>
                         </div>
                     </div>
                 `;
@@ -1649,8 +1656,10 @@
             document.querySelectorAll('#checklist-container input[type="checkbox"]').forEach(c => c.checked = state);
         }
 
+        let savingEvent=false;
         function saveEventRecord(e) {
             e.preventDefault();
+            if (savingEvent) return; savingEvent=true; setTimeout(()=>savingEvent=false, 1500);
             const eqId = document.getElementById('ev-equipment-id').value;
             const eqIndex = equipments.findIndex(item => item.id === eqId);
             if (eqIndex === -1) return;
@@ -1679,7 +1688,7 @@
                 notes
             };
 
-            historyRecords.unshift(record);
+            if (historyRecords.some(h=>h.id===record.id)) return; historyRecords.unshift(record); historyRecords = normalizeHistory(historyRecords);
 
             // Atualiza datas do equipamento
             eq.nextCheck = newNextCheck;
@@ -1741,8 +1750,7 @@
                 openEventModal(eq.id);
             };
 
-            const eqEvents = historyRecords
-                .filter(h => h.equipmentId === eq.id)
+            const eqEvents = historyForEquipment(eq)
                 .sort((a, b) => b.date.localeCompare(a.date));
 
             document.getElementById('det-history-count').textContent = eqEvents.length;
@@ -1766,8 +1774,13 @@
                                     </span>
                                     <span class="text-xs font-bold text-slate-700">${formatDateBR(ev.date)}</span>
                                 </div>
-                                <span class="text-xs font-medium text-slate-500">
-                                    <i class="fa-solid fa-user-check mr-1"></i>${ev.inspector}
+                                <span class="flex items-center gap-2">
+                                    <span class="text-xs font-medium text-slate-500">
+                                        <i class="fa-solid fa-user-check mr-1"></i>${ev.inspector}
+                                    </span>
+                                    <button onclick="confirmDeleteHistoryRecord('${ev.id}')" title="Excluir este registro do histórico" class="px-2 py-1 rounded-lg bg-red-50 hover:bg-red-600 text-red-700 hover:text-white border border-red-200 text-[11px] font-semibold transition flex items-center gap-1">
+                                        <i class="fa-solid fa-trash-can"></i> Excluir
+                                    </button>
                                 </span>
                             </div>
 
@@ -1788,6 +1801,27 @@
             }
 
             document.getElementById('modal-details').classList.remove('hidden');
+        }
+
+        // Exclusão de registro do histórico - apaga direto no Firebase via saveData()
+        function confirmDeleteHistoryRecord(recId) {
+            const rec = historyRecords.find(h => h.id === recId);
+            if (!rec) return;
+            const eqObj = equipments.find(e => e.id === rec.equipmentId);
+            const eqLabel = eqObj ? eqObj.code : (rec.equipmentCode || 'Equipamento removido');
+            document.getElementById('confirm-title').textContent = 'Excluir registro do histórico?';
+            document.getElementById('confirm-message').textContent = `Excluir "${rec.eventType}" de ${eqLabel} em ${formatDateBR(rec.date)}? Esta ação apaga o registro no Firebase e não pode ser desfeita. O equipamento NÃO será excluído.`;
+            const btn = document.getElementById('confirm-action-btn');
+            btn.onclick = () => {
+                historyRecords = historyRecords.filter(h => h.id !== recId);
+                saveData(); // grava { equipments, historyRecords } no Firebase + localStorage
+                closeModal('modal-confirm');
+                renderAll();
+                // Se o modal de detalhes estiver aberto, atualiza a timeline dele também
+                if (!document.getElementById('modal-details').classList.contains('hidden') && eqObj) openDetailsModal(eqObj.id);
+                showToast(`Registro de ${rec.eventType} (${eqLabel}) excluído.`, 'info');
+            };
+            document.getElementById('modal-confirm').classList.remove('hidden');
         }
 
         // Exclusão com Modal de Confirmação Personalizado
@@ -1818,7 +1852,7 @@
             btn.onclick = () => {
                 const { seedEquipments, seedHistory } = generateSeedData();
                 equipments = seedEquipments;
-                historyRecords = seedHistory;
+                historyRecords = normalizeHistory(seedHistory);
                 saveData();
                 closeModal('modal-confirm');
                 renderAll();
@@ -2051,8 +2085,7 @@
                 statusSubtext = 'ALERTA: Vencimento próximo. Programar manutenção preventiva.';
             }
 
-            const eqEvents = historyRecords
-                .filter(h => h.equipmentId === eq.id || h.equipmentCode.toUpperCase() === eq.code.toUpperCase())
+            const eqEvents = historyForEquipment(eq)
                 .sort((a, b) => b.date.localeCompare(a.date));
 
             container.innerHTML = `
@@ -2252,3 +2285,4 @@
     </script>
 </body>
 </html>
+
