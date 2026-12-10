@@ -1004,6 +1004,7 @@
         };
         let firebaseDB = null, firebaseRef = null, firebaseReady = false, firebaseSaving = false, isSyncing = false;
         let pendingSync = false, lastLocalChange = 0, syncRetryTimer = null;
+        let lastPushedHash = ''; // payload idêntico ao último enviado NUNCA é reenviado (trava o loop)
         try {
           if (typeof firebase !== 'undefined') {
             firebase.initializeApp(firebaseConfig);
@@ -1040,6 +1041,15 @@
             const data = snap.val();
             if (data && (Array.isArray(data.equipments) || Array.isArray(data.historyRecords))) {
               isSyncing = true;
+              // ECO do próprio envio (ou de aba idêntica): não faz merge, não re-salva, só confirma
+              try {
+                const remoteHash = JSON.stringify({ e: data.equipments || [], h: normalizeHistory(data.historyRecords || []) });
+                if (lastPushedHash && remoteHash === lastPushedHash) {
+                  pendingSync = false; firebaseReady = true; isSyncing = false;
+                  setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800');
+                  return;
+                }
+              } catch(e) {}
               // BUG CORRIGIDO: o eco do próprio .set() chegava aqui com pendingSync=true e o merge
               // re-salvava sem parar -> ficava em "Salvando..." para sempre. Agora só re-salva se
               // o merge realmente mudar algo em relação ao que já está no Firebase.
@@ -1099,13 +1109,17 @@
           if (!firebaseRef) { setFirebaseStatus('Offline — salvo local, sincroniza ao reconectar', 'bg-amber-100 text-amber-800'); return; }
           if (isSyncing && !force) return; // alteração durante sync remota: fica pendente e o merge reenvia
           if (firebaseSaving && !force) { scheduleSyncRetry(); return; }
+          // Payload idêntico ao último enviado: não há o que sincronizar, só confirma
+          const payloadHash = JSON.stringify({ e: equipments, h: historyRecords });
+          if (payloadHash === lastPushedHash) { pendingSync = false; firebaseReady = true; setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800'); return; }
+          lastPushedHash = payloadHash;
           firebaseSaving = true;
           setFirebaseStatus('Salvando…', 'bg-amber-100 text-amber-800');
           firebaseRef.set({ equipments, historyRecords, updatedAt: new Date().toISOString() })
             .then(() => { pendingSync = false; firebaseReady = true; setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800'); })
             .catch((err) => {
               console.warn('Erro ao salvar no Firebase:', err);
-              pendingSync = true; // mantém pendente p/ retry automático
+              pendingSync = true; lastPushedHash = ''; // libera hash p/ retry não ser descartado como duplicado
               setFirebaseStatus('Erro ao salvar — tentando de novo…', 'bg-red-100 text-red-800');
               showToast('Não salvou no Firebase: ' + (err && err.message ? err.message : err) + ' — ficará pendente e tentará de novo.', 'error');
               scheduleSyncRetry();
