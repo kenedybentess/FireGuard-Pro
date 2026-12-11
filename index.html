@@ -207,6 +207,10 @@
                                 <i class="fa-solid fa-rotate w-4"></i>
                                 <span>Restaurar Dados de Demonstração</span>
                             </button>
+                            <button onclick="confirmApagarTudo(); toggleExportMenu();" class="w-full text-left px-4 py-2 hover:bg-red-50 text-red-600 flex items-center gap-2.5 transition text-xs">
+                                <i class="fa-solid fa-trash-can w-4"></i>
+                                <span>Apagar Tudo e Começar do Zero</span>
+                            </button>
                         </div>
                     </div>
 
@@ -1034,27 +1038,21 @@
           txt.textContent = text;
           el.className = 'ml-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ' + color;
         }
+        // FONTE ÚNICA = FIREBASE. localStorage NÃO é mais fonte de exibição:
+        // só limpa o cache antigo para ele nunca voltar a aparecer.
         function loadLocalCache() {
-          try {
-            const rawEq = localStorage.getItem(STORAGE_KEY_EQ);
-            const rawHist = localStorage.getItem(STORAGE_KEY_HIST);
-            if (rawEq && rawHist) { equipments = JSON.parse(rawEq); historyRecords = normalizeHistory(JSON.parse(rawHist)); return true; }
-            if (localStorage.getItem('fireguard_zerado_v1') === '1') { equipments = []; historyRecords = []; return true; }
-          } catch(e) { console.warn('Cache local indisponível:', e); }
+          try { localStorage.removeItem(STORAGE_KEY_EQ); localStorage.removeItem(STORAGE_KEY_HIST); localStorage.removeItem('fireguard_zerado_v1'); } catch(e) {}
           return false;
         }
         function loadData() {
-          // 1) Mostra cache local na hora (não trava a tela)
-          if (!loadLocalCache()) {
-            if (localStorage.getItem('fireguard_zerado_v1') === '1') {
-              equipments = []; historyRecords = [];
-            } else {
-              const { seedEquipments, seedHistory } = generateSeedData();
-              equipments = seedEquipments; historyRecords = normalizeHistory(seedHistory);
-            }
-          }
+          // 1) Começa VAZIO. Nada de cache local, nada de exemplos.
+          // Só o Firebase preenche a tela quando responder.
+          try { localStorage.removeItem(STORAGE_KEY_EQ); localStorage.removeItem(STORAGE_KEY_HIST); localStorage.removeItem('fireguard_zerado_v1'); } catch(e) {}
+          equipments = []; historyRecords = [];
+          renderAll();
+          setFirebaseStatus('Carregando do Firebase…', 'bg-amber-100 text-amber-800');
           // 2) Se Firebase indisponível, segue só com localStorage
-          if (!firebaseRef) { setFirebaseStatus('Modo offline (local)', 'bg-slate-200 text-slate-700'); return; }
+          if (!firebaseRef) { equipments = []; historyRecords = []; renderAll(); setFirebaseStatus('Sem conexão com o Firebase — nada exibido', 'bg-red-100 text-red-800'); return; }
           // 3) Sincronização em tempo real - qualquer aba/dispositivo recebe a mudança
           firebaseRef.on('value', (snap) => {
             const data = snap.val();
@@ -1072,28 +1070,25 @@
               // BUG CORRIGIDO: o eco do próprio .set() chegava aqui com pendingSync=true e o merge
               // re-salvava sem parar -> ficava em "Salvando..." para sempre. Agora só re-salva se
               // o merge realmente mudar algo em relação ao que já está no Firebase.
-              if (pendingSync && lastLocalChange > 0) {
-                const mergeById = (local, remote) => { const m = new Map((remote||[]).map(x=>[x.id,x])); (local||[]).forEach(x=>m.set(x.id,x)); return [...m.values()]; };
-                const mergedEq = mergeById(equipments, data.equipments || []);
-                const mergedHist = normalizeHistory(mergeById(historyRecords, data.historyRecords || []));
-                const mudou = JSON.stringify(mergedEq) !== JSON.stringify(data.equipments || []) || JSON.stringify(mergedHist) !== JSON.stringify(normalizeHistory(data.historyRecords || []));
-                equipments = mergedEq; historyRecords = mergedHist;
-                try { localStorage.setItem(STORAGE_KEY_EQ, JSON.stringify(equipments)); localStorage.setItem(STORAGE_KEY_HIST, JSON.stringify(historyRecords)); } catch(e) {}
-                renderAll(); isSyncing = false; firebaseReady = true;
-                if (!mudou) { pendingSync = false; setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800'); return; } // eco do próprio salvamento: já está no Firebase, não re-salva
-                setTimeout(() => { pendingSync = false; saveData(true); }, 300);
-                return;
-              }
+              // Remoto sempre vence: descarta qualquer estado local pendente, NÃO faz merge
+              if (pendingSync && lastLocalChange > 0) { pendingSync = false; }
               equipments = data.equipments || [];
               historyRecords = normalizeHistory(data.historyRecords || []);
-              try { localStorage.setItem(STORAGE_KEY_EQ, JSON.stringify(equipments)); localStorage.setItem(STORAGE_KEY_HIST, JSON.stringify(historyRecords)); } catch(e) {}
+              try { localStorage.removeItem(STORAGE_KEY_EQ); localStorage.removeItem(STORAGE_KEY_HIST); } catch(e) {}
               renderAll();
               isSyncing = false;
               firebaseReady = true;
               setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800');
             } else if (data === null) {
-              // Banco vazio: envia o que já existe localmente (seed ou cache)
-              saveData(true);
+              // Banco vazio no Firebase = tela vazia. NÃO empurra cache/seed de volta.
+              equipments = []; historyRecords = []; pendingSync = false;
+              renderAll(); isSyncing = false; firebaseReady = true;
+              setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800');
+            } else {
+              // Firebase sem arrays (ex.: só updatedAt) = tela vazia
+              equipments = []; historyRecords = []; pendingSync = false;
+              renderAll(); isSyncing = false; firebaseReady = true;
+              setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800');
             }
           }, (err) => {
             console.warn('Erro Firebase:', err);
@@ -1123,7 +1118,7 @@
         }
         function saveData(force) {
           // 1) SEMPRE salva local primeiro (nunca perde dado) e marca pendência
-          try { localStorage.setItem(STORAGE_KEY_EQ, JSON.stringify(equipments)); localStorage.setItem(STORAGE_KEY_HIST, JSON.stringify(historyRecords)); } catch(e) { console.warn('Erro ao persistir localmente:', e); }
+          try { localStorage.removeItem(STORAGE_KEY_EQ); localStorage.removeItem(STORAGE_KEY_HIST); } catch(e) {}
           pendingSync = true; lastLocalChange = Date.now();
           if (!firebaseRef) { setFirebaseStatus('Offline — salvo local, sincroniza ao reconectar', 'bg-amber-100 text-amber-800'); return; }
           if (isSyncing && !force) return; // alteração durante sync remota: fica pendente e o merge reenvia
@@ -1935,13 +1930,32 @@
             document.getElementById('modal-confirm').classList.remove('hidden');
         }
 
+        function confirmApagarTudo() {
+            document.getElementById('confirm-title').textContent = 'Apagar TUDO e começar do zero?';
+            document.getElementById('confirm-message').textContent = 'Isso apaga TODOS os equipamentos e TODO o histórico no Firebase e neste navegador. Não pode ser desfeita. Faça o backup antes se precisar.';
+            const btn = document.getElementById('confirm-action-btn');
+            btn.onclick = () => {
+                equipments = [];
+                historyRecords = [];
+                try { localStorage.removeItem(STORAGE_KEY_EQ); localStorage.removeItem(STORAGE_KEY_HIST); } catch(e) {}
+                // Grava vazio no Firebase (array vazio, NÃO null) para não recriar os exemplos
+                if (firebaseRef) {
+                  firebaseRef.set({ equipments: [], historyRecords: [], updatedAt: new Date().toISOString() })
+                    .then(() => { closeModal('modal-confirm'); renderAll(); showToast('Tudo apagado! Sistema zerado, pode começar o cadastro.', 'success'); })
+                    .catch((e) => showToast('Erro ao apagar no Firebase: ' + (e && e.message ? e.message : e), 'error'));
+                } else {
+                  closeModal('modal-confirm'); renderAll(); showToast('Tudo apagado localmente! Sistema zerado.', 'success');
+                }
+            };
+            document.getElementById('modal-confirm').classList.remove('hidden');
+        }
+
         function confirmResetDemoData() {
             document.getElementById('confirm-title').textContent = 'Restaurar Dados de Demonstração?';
             document.getElementById('confirm-message').textContent = 'Isso substituirá os dados atuais pelos exemplos iniciais de extintores, hidrantes e históricos.';
 
             const btn = document.getElementById('confirm-action-btn');
             btn.onclick = () => {
-                localStorage.removeItem('fireguard_zerado_v1');
                 const { seedEquipments, seedHistory } = generateSeedData();
                 equipments = seedEquipments;
                 historyRecords = normalizeHistory(seedHistory);
@@ -2397,4 +2411,3 @@
     </script>
 </body>
 </html>
-
