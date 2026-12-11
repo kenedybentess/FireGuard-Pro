@@ -1039,14 +1039,19 @@
             const rawEq = localStorage.getItem(STORAGE_KEY_EQ);
             const rawHist = localStorage.getItem(STORAGE_KEY_HIST);
             if (rawEq && rawHist) { equipments = JSON.parse(rawEq); historyRecords = normalizeHistory(JSON.parse(rawHist)); return true; }
+            if (localStorage.getItem('fireguard_zerado_v1') === '1') { equipments = []; historyRecords = []; return true; }
           } catch(e) { console.warn('Cache local indisponível:', e); }
           return false;
         }
         function loadData() {
           // 1) Mostra cache local na hora (não trava a tela)
           if (!loadLocalCache()) {
-            const { seedEquipments, seedHistory } = generateSeedData();
-            equipments = seedEquipments; historyRecords = normalizeHistory(seedHistory);
+            if (localStorage.getItem('fireguard_zerado_v1') === '1') {
+              equipments = []; historyRecords = [];
+            } else {
+              const { seedEquipments, seedHistory } = generateSeedData();
+              equipments = seedEquipments; historyRecords = normalizeHistory(seedHistory);
+            }
           }
           // 2) Se Firebase indisponível, segue só com localStorage
           if (!firebaseRef) { setFirebaseStatus('Modo offline (local)', 'bg-slate-200 text-slate-700'); return; }
@@ -1936,6 +1941,7 @@
 
             const btn = document.getElementById('confirm-action-btn');
             btn.onclick = () => {
+                localStorage.removeItem('fireguard_zerado_v1');
                 const { seedEquipments, seedHistory } = generateSeedData();
                 equipments = seedEquipments;
                 historyRecords = normalizeHistory(seedHistory);
@@ -2391,3 +2397,4 @@
     </script>
 </body>
 </html>
+
