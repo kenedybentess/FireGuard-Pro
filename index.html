@@ -12,6 +12,8 @@
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-analytics-compat.js"></script>
+    <!-- SheetJS: gera .xlsx real no navegador -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <!-- QRCode.js (100% client-side) -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
     <!-- Google Fonts: Inter -->
@@ -182,6 +184,11 @@
                             <i class="fa-solid fa-chevron-down text-[10px] text-slate-400"></i>
                         </button>
                         <div id="export-menu" class="hidden absolute right-0 mt-2 w-60 rounded-xl bg-white shadow-xl border border-slate-200 py-1.5 z-40 text-slate-700 text-sm">
+                            <button onclick="exportAllExcel(); toggleExportMenu();" class="w-full text-left px-4 py-2 hover:bg-slate-50 flex items-center gap-2.5 transition bg-emerald-50/60">
+                                <i class="fa-solid fa-file-excel text-emerald-600 w-4"></i>
+                                <span class="font-semibold">Exportar Tudo em Excel (.xlsx)</span>
+                            </button>
+                            <div class="my-1 border-t border-slate-100"></div>
                             <div class="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Exportar Planilhas (CSV)</div>
                             <button onclick="exportEquipmentsCSV(); toggleExportMenu();" class="w-full text-left px-4 py-2 hover:bg-slate-50 flex items-center gap-2.5 transition">
                                 <i class="fa-solid fa-file-csv text-emerald-600 w-4"></i>
@@ -2201,6 +2208,9 @@
                         </div>
                         <h2 class="text-lg font-bold text-slate-900">Equipamento "${displayCode}" não encontrado</h2>
                         <p class="text-sm text-slate-600">Este código QR não corresponde a nenhum extintor ou hidrante ativo na base local deste dispositivo.</p>
+                        <button onclick="exitQrView()" class="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 transition">
+                            Ir para o Painel Geral
+                        </button>
                     </div>
                 `;
                 return;
@@ -2372,6 +2382,131 @@
                 }
             }
             return false;
+        }
+
+
+        // =========================================================================
+        // RELATÓRIOS & BACKUP — EXPORTAÇÃO (Excel / CSV / JSON)
+        // =========================================================================
+        function toggleExportMenu(){
+            const m=document.getElementById('export-menu');
+            if(m) m.classList.toggle('hidden');
+        }
+        document.addEventListener('click', (e)=>{
+            const w=document.getElementById('export-dropdown-wrapper');
+            const m=document.getElementById('export-menu');
+            if(w && m && !w.contains(e.target)) m.classList.add('hidden');
+        });
+        function downloadBlob(content, filename, mime){
+            const blob = content instanceof Blob ? content : new Blob([content], {type: mime || 'text/plain;charset=utf-8'});
+            const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=filename;
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(()=>URL.revokeObjectURL(a.href), 2000);
+        }
+        function csvCell(v){
+            if(v===null||v===undefined) return '';
+            const s=String(v).replace(/"/g,'""');
+            return /[;"\n\r]/.test(s) ? '"'+s+'"' : s;
+        }
+        function downloadCSV(rows, filename){
+            if(!rows.length){ showToast('Nenhum dado para exportar.', 'info'); return; }
+            const headers=Object.keys(rows[0]);
+            const lines=[headers.map(csvCell).join(';')].concat(rows.map(r=>headers.map(h=>csvCell(r[h])).join(';')));
+            downloadBlob('\ufeff'+lines.join('\r\n'), filename, 'text/csv;charset=utf-8');
+            showToast('Planilha exportada!', 'success');
+        }
+        function equipmentRows(){
+            return equipments.map(eq=>{
+                const st=getEquipmentStatus(eq);
+                const hist=historyForEquipment(eq);
+                const cnt=(type)=>hist.filter(h=>h.eventType===type).length;
+                return {
+                    'ID': eq.id, 'Código': eq.code, 'Tipo': eq.type, 'Subtipo': eq.subtype,
+                    'Capacidade': eq.capacity, 'Localização': eq.location,
+                    'Última Manutenção': formatDateBR(eq.lastMaintenance),
+                    'Validade': formatDateBR(eq.expiryDate),
+                    'Próxima Checagem': formatDateBR(eq.nextCheck),
+                    'Status': st.shortLabel || st.label, 'Dias p/ Vencer': st.daysLeft,
+                    'Qtd. Checagens': cnt('Checagem Periódica'), 'Qtd. Recargas': cnt('Recarga'),
+                    'Qtd. Trocas': cnt('Troca / Substituição'), 'Total Registros': hist.length,
+                    'Link QR Code': buildEquipmentQrUrl(eq), 'Observações': eq.notes || ''
+                };
+            });
+        }
+        function historyRows(){
+            return [...historyRecords].sort((a,b)=>(b.date||'').localeCompare(a.date||'')).map(rec=>{
+                const eq=equipments.find(e=>e.id===rec.equipmentId);
+                const cl=rec.checklist||{};
+                const clText=Object.keys(cl).map(k=>k+': '+(cl[k]?'Sim':'Não')).join(' | ');
+                return {
+                    'ID Registro': rec.id, 'ID Equipamento': rec.equipmentId,
+                    'Código Equipamento': rec.equipmentCode || (eq?eq.code:''),
+                    'Equipamento': eq ? (eq.type+' • '+eq.subtype+' ('+eq.capacity+')') : '',
+                    'Localização': eq ? eq.location : '',
+                    'Tipo de Evento': rec.eventType, 'Data': formatDateBR(rec.date),
+                    'Técnico / Responsável': rec.inspector || '',
+                    'Checklist': clText,
+                    'Validade Anterior': formatDateBR(rec.oldExpiryDate),
+                    'Validade Nova': formatDateBR(rec.newExpiryDate),
+                    'Observações': rec.notes || ''
+                };
+            });
+        }
+        function exportEquipmentsCSV(){ downloadCSV(equipmentRows(), 'equipamentos_'+getTodayISO()+'.csv'); }
+        function exportHistoryCSV(){ downloadCSV(historyRows(), 'historico_'+getTodayISO()+'.csv'); }
+        function exportBackupJSON(){
+            const data={ exportedAt:new Date().toISOString(), equipments, historyRecords };
+            downloadBlob(JSON.stringify(data,null,2), 'backup_completo_'+getTodayISO()+'.json', 'application/json');
+            showToast('Backup completo baixado!', 'success');
+        }
+        function importBackupJSON(event){
+            const file=event && event.target && event.target.files && event.target.files[0];
+            if(!file) return;
+            const reader=new FileReader();
+            reader.onload=()=>{
+                try{
+                    const data=JSON.parse(reader.result);
+                    const eqs=data.equipments || data; const hist=data.historyRecords || [];
+                    if(!Array.isArray(eqs)) throw new Error('Arquivo inválido');
+                    equipments=eqs; historyRecords=normalizeHistory(hist);
+                    saveData(); renderAll();
+                    showToast('Backup restaurado com sucesso!', 'success');
+                }catch(err){ showToast('Backup inválido: '+err.message, 'error'); }
+            };
+            reader.readAsText(file);
+            event.target.value='';
+        }
+        function exportAllExcel(){
+            const eqRows=equipmentRows(), histRows=historyRows();
+            const resumo=[
+                {'Indicador':'Total de Equipamentos','Valor':equipments.length},
+                {'Indicador':'Extintores','Valor':equipments.filter(e=>e.type==='Extintor').length},
+                {'Indicador':'Hidrantes','Valor':equipments.filter(e=>e.type==='Hidrante').length},
+                {'Indicador':'Em dia','Valor':equipments.filter(e=>getEquipmentStatus(e).code==='VALID').length},
+                {'Indicador':'Vencimento próximo (≤30 dias)','Valor':equipments.filter(e=>getEquipmentStatus(e).code==='WARNING').length},
+                {'Indicador':'Vencidos','Valor':equipments.filter(e=>getEquipmentStatus(e).code==='EXPIRED').length},
+                {'Indicador':'Total de Registros no Histórico','Valor':historyRecords.length},
+                {'Indicador':'Checagens','Valor':countByType('Checagem Periódica')},
+                {'Indicador':'Recargas','Valor':countByType('Recarga')},
+                {'Indicador':'Trocas / Substituições','Valor':countByType('Troca / Substituição')},
+                {'Indicador':'Exportado em','Valor':new Date().toLocaleString('pt-BR')}
+            ];
+            if(typeof XLSX==='undefined'){
+                // Fallback sem internet/CDN: 2 CSVs com todas as informações
+                downloadCSV(eqRows, 'equipamentos_'+getTodayISO()+'.csv');
+                downloadCSV(histRows, 'historico_'+getTodayISO()+'.csv');
+                showToast('Biblioteca Excel indisponível — exportado em CSV (equipamentos + histórico).', 'info');
+                return;
+            }
+            const wb=XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(resumo), 'Resumo');
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(eqRows.length?eqRows:[{'Aviso':'Nenhum equipamento cadastrado'}]), 'Equipamentos');
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(histRows.length?histRows:[{'Aviso':'Nenhum registro no histórico'}]), 'Historico');
+            [wb.Sheets['Resumo'], wb.Sheets['Equipamentos'], wb.Sheets['Historico']].forEach(ws=>{
+                if(ws && ws['!ref']){ const range=XLSX.utils.decode_range(ws['!ref']); ws['!cols']=[]; for(let c=range.s.c;c<=range.e.c;c++) ws['!cols'].push({wch:22}); }
+            });
+            XLSX.writeFile(wb, 'relatorio_completo_'+getTodayISO()+'.xlsx');
+            showToast('Relatório completo exportado em Excel!', 'success');
         }
 
         // =========================================================================
