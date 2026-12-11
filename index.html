@@ -1064,6 +1064,7 @@
                 if (lastPushedHash && remoteHash === lastPushedHash) {
                   pendingSync = false; firebaseReady = true; isSyncing = false;
                   setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800');
+                  if (qrPendingCode) { const c = qrPendingCode; qrPendingCode=''; openQrScannerView(c); }
                   return;
                 }
               } catch(e) {}
@@ -1084,11 +1085,15 @@
               equipments = []; historyRecords = []; pendingSync = false;
               renderAll(); isSyncing = false; firebaseReady = true;
               setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800');
+              if (qrPendingCode) { const c = qrPendingCode; qrPendingCode=''; openQrScannerView(c); }
+              if (qrPendingCode) { const c = qrPendingCode; qrPendingCode=''; openQrScannerView(c); }
             } else {
               // Firebase sem arrays (ex.: só updatedAt) = tela vazia
               equipments = []; historyRecords = []; pendingSync = false;
               renderAll(); isSyncing = false; firebaseReady = true;
               setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800');
+              if (qrPendingCode) { const c = qrPendingCode; qrPendingCode=''; openQrScannerView(c); }
+              if (qrPendingCode) { const c = qrPendingCode; qrPendingCode=''; openQrScannerView(c); }
             }
           }, (err) => {
             console.warn('Erro Firebase:', err);
@@ -1972,8 +1977,11 @@
         // GERAÇÃO DE QR CODE, ETIQUETAS PARA IMPRESSÃO E LEITURA DEDICADA
         // =========================================================================
         function buildEquipmentQrUrl(code) {
-            const baseUrl = window.location.href.split('#')[0];
-            return `${baseUrl}#equip=${encodeURIComponent(code)}`;
+            // URL canonica: origem + caminho, sem ?query e sem #hash antigo.
+            // Antes usava location.href, que carregava ?parametros e hash e gerava QR que nao abria a ficha.
+            let baseUrl = window.location.origin + window.location.pathname;
+            if (!window.location.origin || window.location.protocol === 'file:') baseUrl = window.location.href.split('#')[0].split('?')[0];
+            return `${baseUrl}#equip=${encodeURIComponent(String(code).trim().toUpperCase())}`;
         }
 
         function openQrCodeModal(eqId) {
@@ -2177,6 +2185,11 @@
             qrView.classList.add('flex');
             window.scrollTo(0, 0);
 
+            if (!eq && !firebaseReady && firebaseRef) {
+                qrPendingCode = decodedCode;
+                container.innerHTML = `<div class="bg-white rounded-2xl p-8 text-center shadow-sm border border-slate-200 space-y-4"><div class="w-16 h-16 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center mx-auto text-2xl"><i class="fa-solid fa-circle-notch fa-spin"></i></div><h2 class="text-lg font-bold text-slate-900">Carregando ficha de "${decodedCode}"…</h2><p class="text-sm text-slate-600">Aguarde o Firebase carregar os equipamentos. Não recarregue a página.</p></div>`;
+                return;
+            }
             if (!eq) {
                 container.innerHTML = `
                     <div class="bg-white rounded-2xl p-8 text-center shadow-sm border border-slate-200 space-y-4">
@@ -2349,15 +2362,21 @@
             renderAll();
         }
 
+        let qrPendingCode = '';
         function checkHashRoute() {
             const hash = window.location.hash || '';
             if (hash.startsWith('#equip=')) {
-                const code = hash.replace('#equip=', '');
+                const code = decodeURIComponent(hash.replace('#equip=', '')).trim();
                 if (code) {
+                    // Se o Firebase ainda nao respondeu, nao conclui "nao encontrado":
+                    // guarda o codigo e tenta de novo quando os dados chegarem.
+                    if (!firebaseReady && firebaseRef) { qrPendingCode = code; return true; }
+                    qrPendingCode = '';
                     openQrScannerView(code);
                     return true;
                 }
             }
+            qrPendingCode = '';
             return false;
         }
 
