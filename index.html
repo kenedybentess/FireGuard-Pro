@@ -1080,19 +1080,19 @@
               isSyncing = false;
               firebaseReady = true;
               setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800');
+              if (qrPendingCode) { const c = qrPendingCode; qrPendingCode=''; openQrScannerView(c); }
             } else if (data === null) {
+              else if (window.location.hash && window.location.hash.startsWith('#equip=')) { openQrScannerView(decodeURIComponent(window.location.hash.replace('#equip=', ''))); }
               // Banco vazio no Firebase = tela vazia. NÃO empurra cache/seed de volta.
               equipments = []; historyRecords = []; pendingSync = false;
               renderAll(); isSyncing = false; firebaseReady = true;
               setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800');
-              if (qrPendingCode) { const c = qrPendingCode; qrPendingCode=''; openQrScannerView(c); }
               if (qrPendingCode) { const c = qrPendingCode; qrPendingCode=''; openQrScannerView(c); }
             } else {
               // Firebase sem arrays (ex.: só updatedAt) = tela vazia
               equipments = []; historyRecords = []; pendingSync = false;
               renderAll(); isSyncing = false; firebaseReady = true;
               setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800');
-              if (qrPendingCode) { const c = qrPendingCode; qrPendingCode=''; openQrScannerView(c); }
               if (qrPendingCode) { const c = qrPendingCode; qrPendingCode=''; openQrScannerView(c); }
             }
           }, (err) => {
@@ -1976,11 +1976,15 @@
         // =========================================================================
         // GERAÇÃO DE QR CODE, ETIQUETAS PARA IMPRESSÃO E LEITURA DEDICADA
         // =========================================================================
-        function buildEquipmentQrUrl(code) {
-            // URL canonica: origem + caminho, sem ?query e sem #hash antigo.
-            // Antes usava location.href, que carregava ?parametros e hash e gerava QR que nao abria a ficha.
+        function buildEquipmentQrUrl(eqOrCode) {
+            // QR trava no ID UNICO do equipamento (#equip=id:xxx), nao so no codigo.
+            // Codigo pode duplicar ou ser editado e ai o QR abria outro equipamento.
+            // QRs antigos (#equip=EXT-001) continuam funcionando: a leitura aceita codigo tambem.
             let baseUrl = window.location.origin + window.location.pathname;
             if (!window.location.origin || window.location.protocol === 'file:') baseUrl = window.location.href.split('#')[0].split('?')[0];
+            const eq = (eqOrCode && typeof eqOrCode === 'object') ? eqOrCode : null;
+            if (eq && eq.id) return `${baseUrl}#equip=${encodeURIComponent('id:' + eq.id)}`;
+            const code = eq ? eq.code : eqOrCode;
             return `${baseUrl}#equip=${encodeURIComponent(String(code).trim().toUpperCase())}`;
         }
 
@@ -1988,7 +1992,7 @@
             const eq = equipments.find(e => e.id === eqId);
             if (!eq) return;
 
-            const qrUrl = buildEquipmentQrUrl(eq.code);
+            const qrUrl = buildEquipmentQrUrl(eq);
             document.getElementById('qr-lbl-code').textContent = eq.code;
             document.getElementById('qr-lbl-type').textContent = `${eq.type} • ${eq.subtype} (${eq.capacity})`;
             document.getElementById('qr-lbl-location').textContent = eq.location;
@@ -2016,7 +2020,7 @@
             document.getElementById('btn-simulate-qr-scan').onclick = () => {
                 closeModal('modal-qrcode');
                 closeModal('modal-details');
-                window.location.hash = `equip=${encodeURIComponent(eq.code)}`;
+                window.location.hash = `equip=${encodeURIComponent('id:' + eq.id)}`;
                 openQrScannerView(eq.code);
             };
 
@@ -2114,7 +2118,7 @@
 
             if (typeof QRCode !== 'undefined') {
                 new QRCode(document.getElementById('print-qr-single'), {
-                    text: buildEquipmentQrUrl(eq.code),
+                    text: buildEquipmentQrUrl(eq),
                     width: qrPxFor(false),
                     height: qrPxFor(false),
                     colorDark: '#000000',
@@ -2154,7 +2158,7 @@
             if (typeof QRCode !== 'undefined') {
                 sorted.forEach((eq, idx) => {
                     new QRCode(document.getElementById(`print-qr-batch-${idx}`), {
-                        text: buildEquipmentQrUrl(eq.code),
+                        text: buildEquipmentQrUrl(eq),
                         width: qrPxFor(true),
                         height: qrPxFor(true),
                         colorDark: '#000000',
@@ -2172,9 +2176,14 @@
         // =========================================================================
         // TELA DEDICADA DE LEITURA DO QR CODE (#equip=CODIGO)
         // =========================================================================
-        function openQrScannerView(equipCode) {
-            const decodedCode = decodeURIComponent(equipCode || '').trim().toUpperCase();
-            const eq = equipments.find(e => e.code.toUpperCase() === decodedCode);
+        function openQrScannerView(equipRef) {
+            const raw = decodeURIComponent(equipRef || '').trim();
+            const decodedCode = raw.toUpperCase();
+            // ID unico tem prioridade: #equip=id:xxx abre exatamente aquele equipamento.
+            // Sem id: cai para codigo (compatibilidade com QRs antigos).
+            const eq = raw.toLowerCase().startsWith('id:')
+                ? equipments.find(e => String(e.id) === raw.slice(3).trim())
+                : equipments.find(e => (e.code || '').toUpperCase() === decodedCode);
 
             const mainApp = document.getElementById('main-app-wrapper');
             const qrView = document.getElementById('qr-scanner-view');
@@ -2186,7 +2195,7 @@
             window.scrollTo(0, 0);
 
             if (!eq && !firebaseReady && firebaseRef) {
-                qrPendingCode = decodedCode;
+                qrPendingCode = raw;
                 container.innerHTML = `<div class="bg-white rounded-2xl p-8 text-center shadow-sm border border-slate-200 space-y-4"><div class="w-16 h-16 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center mx-auto text-2xl"><i class="fa-solid fa-circle-notch fa-spin"></i></div><h2 class="text-lg font-bold text-slate-900">Carregando ficha de "${decodedCode}"…</h2><p class="text-sm text-slate-600">Aguarde o Firebase carregar os equipamentos. Não recarregue a página.</p></div>`;
                 return;
             }
@@ -2367,6 +2376,7 @@
             const hash = window.location.hash || '';
             if (hash.startsWith('#equip=')) {
                 const code = decodeURIComponent(hash.replace('#equip=', '')).trim();
+                // Nao forcar maiusculo aqui: o ID (id:xxx) e case-sensitive.
                 if (code) {
                     // Se o Firebase ainda nao respondeu, nao conclui "nao encontrado":
                     // guarda o codigo e tenta de novo quando os dados chegarem.
