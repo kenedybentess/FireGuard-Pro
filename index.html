@@ -1064,7 +1064,6 @@
                 if (lastPushedHash && remoteHash === lastPushedHash) {
                   pendingSync = false; firebaseReady = true; isSyncing = false;
                   setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800');
-                  if (qrPendingCode) { const c = qrPendingCode; qrPendingCode=''; openQrScannerView(c); }
                   return;
                 }
               } catch(e) {}
@@ -1080,20 +1079,17 @@
               isSyncing = false;
               firebaseReady = true;
               setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800');
+              if ((window.location.hash || '').startsWith('#equip=')) checkHashRoute();
             } else if (data === null) {
               // Banco vazio no Firebase = tela vazia. NÃO empurra cache/seed de volta.
               equipments = []; historyRecords = []; pendingSync = false;
               renderAll(); isSyncing = false; firebaseReady = true;
               setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800');
-              if (qrPendingCode) { const c = qrPendingCode; qrPendingCode=''; openQrScannerView(c); }
-              if (qrPendingCode) { const c = qrPendingCode; qrPendingCode=''; openQrScannerView(c); }
             } else {
               // Firebase sem arrays (ex.: só updatedAt) = tela vazia
               equipments = []; historyRecords = []; pendingSync = false;
               renderAll(); isSyncing = false; firebaseReady = true;
               setFirebaseStatus('Sincronizado', 'bg-emerald-100 text-emerald-800');
-              if (qrPendingCode) { const c = qrPendingCode; qrPendingCode=''; openQrScannerView(c); }
-              if (qrPendingCode) { const c = qrPendingCode; qrPendingCode=''; openQrScannerView(c); }
             }
           }, (err) => {
             console.warn('Erro Firebase:', err);
@@ -1800,7 +1796,7 @@
 
             // Se a tela dedicada de leitura QR Code estiver aberta para este equipamento, atualiza ela também
             if (!document.getElementById('qr-scanner-view').classList.contains('hidden')) {
-                openQrScannerView(eq.code);
+                openQrScannerView('id:' + eq.id);
             }
 
             showToast(`${eventType} registrada para ${eq.code}!`, 'success');
@@ -1976,19 +1972,26 @@
         // =========================================================================
         // GERAÇÃO DE QR CODE, ETIQUETAS PARA IMPRESSÃO E LEITURA DEDICADA
         // =========================================================================
-        function buildEquipmentQrUrl(code) {
-            // URL canonica: origem + caminho, sem ?query e sem #hash antigo.
-            // Antes usava location.href, que carregava ?parametros e hash e gerava QR que nao abria a ficha.
-            let baseUrl = window.location.origin + window.location.pathname;
-            if (!window.location.origin || window.location.protocol === 'file:') baseUrl = window.location.href.split('#')[0].split('?')[0];
-            return `${baseUrl}#equip=${encodeURIComponent(String(code).trim().toUpperCase())}`;
+        function buildEquipmentQrUrl(eqOrCode) {
+            const baseUrl = window.location.href.split('#')[0];
+            // QR novo: grava o ID estável (eq.id). O código (EXT-001) pode ser editado
+            // e, se fosse gravado no QR, a etiqueta antiga parava de abrir o equipamento.
+            const id = (eqOrCode && typeof eqOrCode === 'object') ? eqOrCode.id : null;
+            const val = id ? ('id:' + id) : String(eqOrCode || '');
+            return `${baseUrl}#equip=${encodeURIComponent(val)}`;
+        }
+        function resolveEquipmentFromQr(raw) {
+            const v = decodeURIComponent(raw || '').trim();
+            if (!v) return null;
+            if (v.startsWith('id:')) return equipments.find(e => String(e.id) === v.slice(3)) || null;
+            return equipments.find(e => (e.code || '').toUpperCase() === v.toUpperCase()) || null;
         }
 
         function openQrCodeModal(eqId) {
             const eq = equipments.find(e => e.id === eqId);
             if (!eq) return;
 
-            const qrUrl = buildEquipmentQrUrl(eq.code);
+            const qrUrl = buildEquipmentQrUrl(eq);
             document.getElementById('qr-lbl-code').textContent = eq.code;
             document.getElementById('qr-lbl-type').textContent = `${eq.type} • ${eq.subtype} (${eq.capacity})`;
             document.getElementById('qr-lbl-location').textContent = eq.location;
@@ -2016,8 +2019,8 @@
             document.getElementById('btn-simulate-qr-scan').onclick = () => {
                 closeModal('modal-qrcode');
                 closeModal('modal-details');
-                window.location.hash = `equip=${encodeURIComponent(eq.code)}`;
-                openQrScannerView(eq.code);
+                window.location.hash = `equip=${encodeURIComponent('id:' + eq.id)}`;
+                openQrScannerView('id:' + eq.id);
             };
 
             document.getElementById('modal-qrcode').classList.remove('hidden');
@@ -2114,7 +2117,7 @@
 
             if (typeof QRCode !== 'undefined') {
                 new QRCode(document.getElementById('print-qr-single'), {
-                    text: buildEquipmentQrUrl(eq.code),
+                    text: buildEquipmentQrUrl(eq),
                     width: qrPxFor(false),
                     height: qrPxFor(false),
                     colorDark: '#000000',
@@ -2154,7 +2157,7 @@
             if (typeof QRCode !== 'undefined') {
                 sorted.forEach((eq, idx) => {
                     new QRCode(document.getElementById(`print-qr-batch-${idx}`), {
-                        text: buildEquipmentQrUrl(eq.code),
+                        text: buildEquipmentQrUrl(eq),
                         width: qrPxFor(true),
                         height: qrPxFor(true),
                         colorDark: '#000000',
@@ -2173,8 +2176,9 @@
         // TELA DEDICADA DE LEITURA DO QR CODE (#equip=CODIGO)
         // =========================================================================
         function openQrScannerView(equipCode) {
-            const decodedCode = decodeURIComponent(equipCode || '').trim().toUpperCase();
-            const eq = equipments.find(e => e.code.toUpperCase() === decodedCode);
+            const decodedCode = decodeURIComponent(equipCode || '').trim();
+            const eq = resolveEquipmentFromQr(decodedCode);
+            const displayCode = eq ? eq.code : decodedCode.replace(/^id:/, '');
 
             const mainApp = document.getElementById('main-app-wrapper');
             const qrView = document.getElementById('qr-scanner-view');
@@ -2185,9 +2189,8 @@
             qrView.classList.add('flex');
             window.scrollTo(0, 0);
 
-            if (!eq && !firebaseReady && firebaseRef) {
-                qrPendingCode = decodedCode;
-                container.innerHTML = `<div class="bg-white rounded-2xl p-8 text-center shadow-sm border border-slate-200 space-y-4"><div class="w-16 h-16 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center mx-auto text-2xl"><i class="fa-solid fa-circle-notch fa-spin"></i></div><h2 class="text-lg font-bold text-slate-900">Carregando ficha de "${decodedCode}"…</h2><p class="text-sm text-slate-600">Aguarde o Firebase carregar os equipamentos. Não recarregue a página.</p></div>`;
+            if (!eq && !firebaseReady) {
+                container.innerHTML = `<div class="bg-white rounded-2xl p-6 text-center"><p class="text-sm font-semibold text-slate-700">Carregando ficha do equipamento…</p><p class="text-xs text-slate-500 mt-1">Aguardando sincronização com o Firebase.</p></div>`;
                 return;
             }
             if (!eq) {
@@ -2196,7 +2199,7 @@
                         <div class="w-16 h-16 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto text-2xl">
                             <i class="fa-solid fa-circle-question"></i>
                         </div>
-                        <h2 class="text-lg font-bold text-slate-900">Equipamento "${decodedCode}" não encontrado</h2>
+                        <h2 class="text-lg font-bold text-slate-900">Equipamento "${displayCode}" não encontrado</h2>
                         <p class="text-sm text-slate-600">Este código QR não corresponde a nenhum extintor ou hidrante ativo na base local deste dispositivo.</p>
                         <button onclick="exitQrView()" class="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 transition">
                             Ir para o Painel Geral
@@ -2362,21 +2365,15 @@
             renderAll();
         }
 
-        let qrPendingCode = '';
         function checkHashRoute() {
             const hash = window.location.hash || '';
             if (hash.startsWith('#equip=')) {
-                const code = decodeURIComponent(hash.replace('#equip=', '')).trim();
+                const code = hash.replace('#equip=', '');
                 if (code) {
-                    // Se o Firebase ainda nao respondeu, nao conclui "nao encontrado":
-                    // guarda o codigo e tenta de novo quando os dados chegarem.
-                    if (!firebaseReady && firebaseRef) { qrPendingCode = code; return true; }
-                    qrPendingCode = '';
                     openQrScannerView(code);
                     return true;
                 }
             }
-            qrPendingCode = '';
             return false;
         }
 
